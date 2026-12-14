@@ -25,7 +25,12 @@ For a test run, three environment variables set the timing in ms (decimal):
 `ORCHARD_GASTER_USB_TIMEOUT` (a request's timeout, 5), and
 `ORCHARD_GASTER_ABORT_MIN` and `ORCHARD_GASTER_ABORT_MAX` (the least and
 the most an attempt waits before its abort; 0 and the request timeout).
-Without them the timing is upstream's.
+Without them the timing is upstream's. `ORCHARD_GASTER_ABORT_RAISE=1` makes
+the most a start and not a limit: where no attempt in 500 got a byte out
+before its abort, the most goes up by a millisecond (`SETUP: no byte went
+out before the abort in the last 500 attempts; waiting up to N ms before it
+now`), as far as the request timeout. A wait that is too short for a
+computer's USB can never win; one that gets bytes out is left alone.
 
 The executable is `orchard-worker/target/worker/gaster-worker`. The `check`
 target runs the worker's self-test without accessing USB. Builds require Cargo
@@ -52,8 +57,8 @@ branch for a build-only check. Once that revision is on the remote, push a new
 version tag, for example:
 
 ```sh
-git tag -a orchard-worker-v0.1.4 -m 'Orchard Gaster worker v0.1.4'
-git push origin orchard-worker-v0.1.4
+git tag -a orchard-worker-v0.1.5 -m 'Orchard Gaster worker v0.1.5'
+git push origin orchard-worker-v0.1.5
 ```
 
 The tag run creates a draft GitHub release with four raw executables,
