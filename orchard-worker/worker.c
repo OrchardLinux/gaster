@@ -49,6 +49,14 @@ static unsigned long setup_attempts, setup_under, setup_refused;
 static uint32_t setup_least = UINT32_MAX, setup_most;
 static unsigned setup_abort_max;
 static bool setup_testing;
+/* ORCHARD_GASTER_ABORT_RAISE=1: the round's end is the caller's start, not
+ * its limit. Where no attempt in 500 got a byte out before its abort, the
+ * wait is too short for this computer's USB and can never win, so the end
+ * goes up by a millisecond, as far as the request timeout. A wait that gets
+ * bytes out is left as it is: a longer one lets whole transfers out, and the
+ * device leaves DFU mode. */
+static bool setup_raise;
+static uint32_t setup_most_of_late;
 static unsigned usb_timeout, usb_abort_timeout_min;
 /* How long an attempt waits before its abort, in ms: upstream goes round
  * from the least to the request timeout; ORCHARD_GASTER_ABORT_MAX ends the
@@ -71,6 +79,7 @@ static bool setup_attempt(bool sent, uint32_t size, size_t limit) {
         setup_refused = 0;
         if (size < setup_least) setup_least = size;
         if (size > setup_most) setup_most = size;
+        if (size > setup_most_of_late) setup_most_of_late = size;
         if (size < limit) ++setup_under;
     } else if (++setup_refused == 64) {
         setup_report("lost the device", limit);
@@ -82,7 +91,14 @@ static bool setup_attempt(bool sent, uint32_t size, size_t limit) {
         }
         return false;
     }
-    if (setup_attempts % 500 == 0) setup_report("still trying", limit);
+    if (setup_attempts % 500 == 0) {
+        setup_report("still trying", limit);
+        if (setup_raise && !setup_most_of_late && setup_abort_max < usb_timeout) {
+            ++setup_abort_max;
+            printf("SETUP: no byte went out before the abort in the last 500 attempts; waiting up to %u ms before it now\n", setup_abort_max);
+        }
+        setup_most_of_late = 0;
+    }
     return true;
 }
 #include "device-gaster.c"
@@ -179,6 +195,21 @@ static int self_test_setup(void) {
     if (!setup_attempt(true, 0x100, 0x500)) return 1;
     for (int i = 0; i < 63; i++) if (!setup_attempt(false, 0, 0x500)) return 1;
     if (setup_attempt(false, 0, 0x500)) return 1;
+    /* A wait nothing goes out with is raised, a millisecond for every 500
+     * such attempts, to the request timeout and no further; one that gets
+     * bytes out stays. */
+    usb_timeout = 2; usb_abort_timeout_min = 0; setup_abort_max = 0;
+    setup_attempts = setup_refused = 0; setup_most_of_late = 0;
+    for (int i = 0; i < 500; i++) if (!setup_attempt(true, 0, 0x500)) return 1;
+    if (setup_abort_max != 0) return 1;
+    setup_raise = true;
+    for (int i = 0; i < 500; i++) if (!setup_attempt(true, 0, 0x500)) return 1;
+    if (setup_abort_max != 1 || setup_next_abort(0) != 1 || setup_next_abort(1) != 0) return 1;
+    for (int i = 0; i < 500; i++) if (!setup_attempt(true, i == 7 ? 0x40 : 0, 0x500)) return 1;
+    if (setup_abort_max != 1) return 1;
+    for (int i = 0; i < 1500; i++) if (!setup_attempt(true, 0, 0x500)) return 1;
+    if (setup_abort_max != 2) return 1;
+    setup_raise = false;
     uint64_t n;
     return decimal("10", &n) && n == 10 && !decimal("0x10", &n) && !decimal("", &n) && !decimal("12345", &n) ? 0 : 1;
 }
@@ -250,12 +281,14 @@ int main(int argc, char **argv) {
     if ((value = getenv("ORCHARD_GASTER_ABORT_MIN")) && (!decimal(value, &least) || least > timeout)) return 2;
     if ((value = getenv("ORCHARD_GASTER_ABORT_MAX")) && (!decimal(value, &most) || most > timeout || most < least)) return 2;
     usb_timeout = (unsigned)timeout; usb_abort_timeout_min = (unsigned)least; setup_abort_max = (unsigned)most;
+    setup_raise = (value = getenv("ORCHARD_GASTER_ABORT_RAISE")) && !strcmp(value, "1");
     usb_handle_t handle;
     if (!unwrap_only) {
         timing_path = getenv("ORCHARD_GASTER_TRACE");
         timing_origin = timing_now();
         timing_mark("worker-start");
-        printf("Timing: requests %u ms, abort after %u to %u ms\n", usb_timeout, usb_abort_timeout_min, setup_abort_max);
+        printf("Timing: requests %u ms, abort after %u to %u ms%s\n", usb_timeout, usb_abort_timeout_min, setup_abort_max,
+               setup_raise ? ", longer while no byte goes out" : "");
         bool ok = gaster_checkm8(&handle);
         timing_record("worker-end", ok, 0, 0, 0, 0);
         timing_flush();
