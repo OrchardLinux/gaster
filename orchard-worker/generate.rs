@@ -63,7 +63,7 @@ fn main() {
     // tries for ever), and a limit of its own for the wait before the abort.
     let old = "\tfor(;;) {\n\t\tif(send_usb_control_request_async_no_data(handle, 0x21, DFU_DNLOAD, 0, 0, DFU_MAX_TRANSFER_SZ, usb_abort_timeout, &transfer_ret) && transfer_ret.sz < config_overwrite_pad && send_usb_control_request_no_data(handle, 0, 0, 0, 0, config_overwrite_pad - transfer_ret.sz, &transfer_ret) && transfer_ret.ret == USB_TRANSFER_STALL) {\n\t\t\treturn true;\n\t\t}\n\t\tsend_usb_control_request_no_data(handle, 0x21, DFU_DNLOAD, 0, 0, EP0_MAX_PACKET_SZ, NULL);\n\t\tusb_abort_timeout = (usb_abort_timeout + 1) % (usb_timeout - usb_abort_timeout_min + 1) + usb_abort_timeout_min;\n\t}";
     assert_eq!(source.matches(old).count(), 1);
-    source = source.replace(old, "\tusb_abort_timeout = setup_first_abort();\n\tfor(;;) {\n\t\tbool sent = send_usb_control_request_async_no_data(handle, 0x21, DFU_DNLOAD, 0, 0, DFU_MAX_TRANSFER_SZ, usb_abort_timeout, &transfer_ret);\n\t\tif(!setup_attempt(sent, sent ? transfer_ret.sz : 0, config_overwrite_pad)) {\n\t\t\treturn false;\n\t\t}\n\t\tif(sent && transfer_ret.sz < config_overwrite_pad && send_usb_control_request_no_data(handle, 0, 0, 0, 0, config_overwrite_pad - transfer_ret.sz, &transfer_ret) && transfer_ret.ret == USB_TRANSFER_STALL) {\n\t\t\tsetup_report(\"won\", config_overwrite_pad);\n\t\t\treturn true;\n\t\t}\n\t\tsend_usb_control_request_no_data(handle, 0x21, DFU_DNLOAD, 0, 0, EP0_MAX_PACKET_SZ, NULL);\n\t\tusb_abort_timeout = setup_next_abort(usb_abort_timeout);\n\t}");
+    source = source.replace(old, "\tsetup_round();\n\tusb_abort_timeout = setup_first_abort();\n\tfor(;;) {\n\t\tbool sent = send_usb_control_request_async_no_data(handle, 0x21, DFU_DNLOAD, 0, 0, DFU_MAX_TRANSFER_SZ, usb_abort_timeout, &transfer_ret);\n\t\tif(!setup_attempt(sent, sent ? transfer_ret.sz : 0, config_overwrite_pad)) {\n\t\t\treturn false;\n\t\t}\n\t\tif(sent && transfer_ret.sz < config_overwrite_pad && send_usb_control_request_no_data(handle, 0, 0, 0, 0, config_overwrite_pad - transfer_ret.sz, &transfer_ret) && transfer_ret.ret == USB_TRANSFER_STALL) {\n\t\t\tsetup_report(\"won\", config_overwrite_pad);\n\t\t\treturn true;\n\t\t}\n\t\tsend_usb_control_request_no_data(handle, 0x21, DFU_DNLOAD, 0, 0, EP0_MAX_PACKET_SZ, NULL);\n\t\tusb_abort_timeout = setup_next_abort(usb_abort_timeout);\n\t}");
     for stage in ["reset", "setup", "spray", "patch"] {
         let old = format!("ret = checkm8_stage_{stage}(handle);");
         assert_eq!(source.matches(&old).count(), 1);
@@ -93,6 +93,14 @@ fn main() {
             "timing_mark(\"{name}-start\"); {{ uint32_t timing_result = {old} timing_record(\"{name}-end\", timing_result, 0, 0, 0, 0); }}"
         ));
     }
+    // A7: no new round after a patch the boot ROM did not run; the device is
+    // reset again, and the worker ends (worker.c, patch_reset_again).
+    let old = "\t\t\t\tstage = STAGE_RESET;\n#ifdef HAVE_LIBUSB\n\t\t\t\tif(cpid == 0x8960) {";
+    assert_eq!(source.matches(old).count(), 1);
+    source = source.replace(old, "\t\t\t\tstage = STAGE_RESET;\n\t\t\t\tpatch_sent(cpid == 0x8960 && ret);\n#ifdef HAVE_LIBUSB\n\t\t\t\tif(cpid == 0x8960) {");
+    let old = "\t\tif(!pwned) {\n\t\t\tif(stage == STAGE_RESET) {";
+    assert_eq!(source.matches(old).count(), 1);
+    source = source.replace(old, "\t\tif(!pwned) {\n\t\t\tif(patch_reset_again(stage == STAGE_RESET)) {\n\t\t\t\tret = true;\n\t\t\t} else if(stage == STAGE_RESET) {");
     fs::write(out.join("device-gaster.c"), source).unwrap();
     for (name, hash) in [
         (

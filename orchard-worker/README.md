@@ -21,6 +21,13 @@ attempts`), every 500 attempts while it is still trying. Upstream tries for
 ever; the worker ends with exit status 3 once the device takes no request
 any more, which is a device that has left DFU mode.
 
+On A7 the boot ROM runs the patch at the USB reset after it. Where the
+device comes back without gaster's mark, upstream starts all four stages
+over on the heap the first round left, which crashed A7 boot ROMs at SPRAY
+every time it was seen. The worker resets the device again instead, up to
+three times, then ends with exit status 4 and the device in DFU mode; only
+a new DFU entry starts over. Each SETUP stage reports its own attempts.
+
 For a test run, three environment variables set the timing in ms (decimal):
 `ORCHARD_GASTER_USB_TIMEOUT` (a request's timeout, 5), and
 `ORCHARD_GASTER_ABORT_MIN` and `ORCHARD_GASTER_ABORT_MAX` (the least and
@@ -57,8 +64,8 @@ branch for a build-only check. Once that revision is on the remote, push a new
 version tag, for example:
 
 ```sh
-git tag -a orchard-worker-v0.1.5 -m 'Orchard Gaster worker v0.1.5'
-git push origin orchard-worker-v0.1.5
+git tag -a orchard-worker-v0.1.6 -m 'Orchard Gaster worker v0.1.6'
+git push origin orchard-worker-v0.1.6
 ```
 
 The tag run creates a draft GitHub release with four raw executables,
