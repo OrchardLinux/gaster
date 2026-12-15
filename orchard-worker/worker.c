@@ -101,6 +101,47 @@ static bool setup_attempt(bool sent, uint32_t size, size_t limit) {
     }
     return true;
 }
+/* A7 (CPID 0x8960) runs the patch stage's payload at the next USB reset.
+ * Where the device comes back from that reset without gaster's mark,
+ * upstream starts a new round of all four stages on the heap the first one
+ * left, and on A7 that round crashed the boot ROM in its SPRAY stage every
+ * time it was seen: the device restarted (tools#33, an iPad Air on an Apple
+ * silicon Mac, 2 of 2; an iPhone 5s on an Apple silicon Mac, every start).
+ * Upstream's own A7 path on libusb asks for two replugs at this point. So
+ * the worker resets the device again instead, up to PATCH_RESETS times,
+ * and then ends with exit status 4, the device left in DFU mode: only a
+ * new DFU entry starts the exploit over on a clean boot ROM. Other chips
+ * keep upstream's new round; nothing seen says it fails there. */
+#define PATCH_RESETS 3
+static bool patch_pending;
+static unsigned patch_resets;
+static void patch_sent(bool pending) {
+    patch_pending = pending;
+    patch_resets = 0;
+}
+/* At the start of a round on a device without the mark: true where the
+ * device is reset again instead. */
+static bool patch_reset_again(bool at_reset) {
+    if (!patch_pending || !at_reset) return false;
+    if (patch_resets < PATCH_RESETS) {
+        printf("The boot ROM has not run the patch yet: resetting the device again (%u of %u)\n", ++patch_resets, PATCH_RESETS);
+        return true;
+    }
+    puts("The boot ROM did not run the patch. A new round would crash it on this chip, so the device stays in DFU mode: enter DFU mode again to start over.");
+    if (!setup_testing) {
+        timing_flush();
+        fflush(stdout);
+        _exit(4);
+    }
+    patch_pending = false;
+    return false;
+}
+/* Each SETUP stage reports its own attempts. */
+static void setup_round(void) {
+    setup_attempts = setup_under = setup_refused = 0;
+    setup_least = UINT32_MAX;
+    setup_most = setup_most_of_late = 0;
+}
 #include "device-gaster.c"
 
 static uint64_t selected_ecid;
@@ -210,6 +251,17 @@ static int self_test_setup(void) {
     for (int i = 0; i < 1500; i++) if (!setup_attempt(true, 0, 0x500)) return 1;
     if (setup_abort_max != 2) return 1;
     setup_raise = false;
+    /* A new SETUP stage counts from nothing. */
+    setup_round();
+    if (setup_attempts || setup_under || setup_most || setup_least != UINT32_MAX) return 1;
+    /* After an A7 patch: PATCH_RESETS resets, then the end (no new round);
+     * without one, or past the RESET stage, upstream's way. */
+    patch_sent(false);
+    if (patch_reset_again(true)) return 1;
+    patch_sent(true);
+    if (patch_reset_again(false)) return 1;
+    for (int i = 0; i < PATCH_RESETS; i++) if (!patch_reset_again(true)) return 1;
+    if (patch_reset_again(true) || patch_pending) return 1;
     uint64_t n;
     return decimal("10", &n) && n == 10 && !decimal("0x10", &n) && !decimal("", &n) && !decimal("12345", &n) ? 0 : 1;
 }
