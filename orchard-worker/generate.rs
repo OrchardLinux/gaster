@@ -101,6 +101,25 @@ fn main() {
     let old = "\t\tif(!pwned) {\n\t\t\tif(stage == STAGE_RESET) {";
     assert_eq!(source.matches(old).count(), 1);
     source = source.replace(old, "\t\tif(!pwned) {\n\t\t\tif(patch_reset_again(stage == STAGE_RESET)) {\n\t\t\t\tret = true;\n\t\t\t} else if(stage == STAGE_RESET) {");
+    // Key operations: which step is under way, for the exit status
+    // (worker.c, unwrap_step). Requests, order and conditions stay upstream's.
+    for (old, new) in [
+        (
+            "if(dfu_send_data(handle, request_data, request_len) && (*response = malloc(response_len)) != NULL) {",
+            "unwrap_step = UNWRAP_SEND;\n\t\tif(dfu_send_data(handle, request_data, request_len) && (*response = malloc(response_len)) != NULL) {\n\t\t\tunwrap_step = UNWRAP_ANSWER;",
+        ),
+        (
+            "if(r != DONE_MAGIC) {",
+            "unwrap_step = UNWRAP_PAYLOAD;\n\t\tif(r != DONE_MAGIC) {",
+        ),
+        (
+            "if((uint32_t)r != 0) {",
+            "unwrap_step = UNWRAP_AES;\n\t\tif((uint32_t)r != 0) {",
+        ),
+    ] {
+        assert_eq!(source.matches(old).count(), 1, "{old}");
+        source = source.replace(old, new);
+    }
     fs::write(out.join("device-gaster.c"), source).unwrap();
     for (name, hash) in [
         (

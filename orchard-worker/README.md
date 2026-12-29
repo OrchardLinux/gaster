@@ -12,7 +12,11 @@ make -C orchard-worker check
 
 An entry (`pwn`) writes upstream's diagnostics, each stage as it is tried
 and whether it worked, to stderr for the caller's log. A key operation
-(`unwrap`) writes none.
+(`unwrap`) writes none, so that no key reaches a log. Its exit status names
+the step that failed: 10, the device could not be opened; 11, it has no
+gaster mark or is another chip; 12, it did not take the command; 13, no
+whole answer came; 14, the answer is not the payload's; 15, the AES engine
+reported an error; 16, the keys could not be handed to the caller.
 
 The setup stage is a race: a transfer has to be aborted after only part of
 its data went out. The worker reports how it went (`SETUP won after N
@@ -64,8 +68,8 @@ branch for a build-only check. Once that revision is on the remote, push a new
 version tag, for example:
 
 ```sh
-git tag -a orchard-worker-v0.1.6 -m 'Orchard Gaster worker v0.1.6'
-git push origin orchard-worker-v0.1.6
+git tag -a orchard-worker-v0.1.7 -m 'Orchard Gaster worker v0.1.7'
+git push origin orchard-worker-v0.1.7
 ```
 
 The tag run creates a draft GitHub release with four raw executables,

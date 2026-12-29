@@ -142,6 +142,18 @@ static void setup_round(void) {
     setup_least = UINT32_MAX;
     setup_most = setup_most_of_late = 0;
 }
+/* A key operation says nothing: its output could hold keys. Its exit status
+ * says which step failed instead, a number the caller can log. */
+enum {
+    UNWRAP_OPEN = 10,    /* the device could not be opened */
+    UNWRAP_DEVICE = 11,  /* it has no gaster mark, or is another chip */
+    UNWRAP_SEND = 12,    /* it did not take the command */
+    UNWRAP_ANSWER = 13,  /* it took the command and gave no whole answer */
+    UNWRAP_PAYLOAD = 14, /* the answer is not the payload's */
+    UNWRAP_AES = 15,     /* the payload ran, the AES engine reported an error */
+    UNWRAP_REPLY = 16,   /* the keys could not be handed to the caller */
+};
+static int unwrap_step = UNWRAP_OPEN;
 #include "device-gaster.c"
 
 static uint64_t selected_ecid;
@@ -350,15 +362,16 @@ int main(int argc, char **argv) {
      * path from here to checkm8 or its reset/exploit stages. */
     bool pwned = false;
     init_usb_handle(&handle, APPLE_VID, DFU_MODE_PID);
-    if (!wait_usb_handle(&handle, checkm8_check_usb_device, &pwned)) return 1;
+    if (!wait_usb_handle(&handle, checkm8_check_usb_device, &pwned)) return UNWRAP_OPEN;
     close_usb_handle(&handle);
-    if (!pwned || cpid != selected_chip) return 1;
+    if (!pwned || cpid != selected_chip) return UNWRAP_DEVICE;
     for (size_t i = 0; i < size; i += 48) {
+        unwrap_step = UNWRAP_OPEN;
         if (!gaster_aes(&handle, AES_CMD_CBC | AES_CMD_DEC, bags + i, keys + i, 48,
-                        AES_KEY_SZ_256 | AES_KEY_TYPE_GID0)) return 1;
+                        AES_KEY_SZ_256 | AES_KEY_TYPE_GID0)) return unwrap_step;
     }
     ssize_t written = write(reply, keys, size);
     volatile uint8_t *clear = keys;
     for (size_t i = 0; i < sizeof(keys); ++i) clear[i] = 0;
-    return written == (ssize_t)size ? 0 : 1;
+    return written == (ssize_t)size ? 0 : UNWRAP_REPLY;
 }
